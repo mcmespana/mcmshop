@@ -252,13 +252,15 @@ async function contactosCacheados(): Promise<ContactoHolded[]> {
  * coincidencia ÚNICA: con dos «Elia» no se adivina cuál es, se crea uno nuevo,
  * que es más fácil de fusionar en Holded que separar dos personas mezcladas.
  *
- * Las MCM Locales no se tocan: si alguien escribe «MCM Onda» a título personal
- * no se le cuelga el pedido a la delegación.
+ * Sólo se buscan personas: ni MCM Locales (si alguien escribe «MCM Onda» a
+ * título personal no se le cuelga el pedido a la delegación) ni entidades.
  */
-async function buscarContactoExistente(cliente: DatosCliente): Promise<string | null> {
+export async function buscarContactoExistente(cliente: DatosCliente): Promise<string | null> {
   let contactos: ContactoHolded[]
   try {
-    contactos = (await contactosCacheados()).filter((c) => !esMcmLocal(c))
+    // Sólo personas: un AMPA, un colegio o una MCM Local comparten teléfono o
+    // nombre con mucha gente y no son a quien se le vende a título personal.
+    contactos = (await contactosCacheados()).filter((c) => c.is_person !== false && !esMcmLocal(c))
   } catch {
     // Si Holded no deja listar, se sigue como antes: crear el contacto.
     return null
