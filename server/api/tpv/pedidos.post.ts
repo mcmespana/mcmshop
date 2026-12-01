@@ -4,7 +4,9 @@ import { crearPedido, esMcmLocal, obtenerContacto } from '../../utils/holded'
 import { siguienteNumero } from '../../utils/numeracion'
 import { etiquetaPago, prepararLineas, resolverContacto } from '../../utils/pedido'
 import { exigirTpv } from '../../utils/tpv'
+import { obtenerCatalogo } from '../../utils/catalogo'
 import { eventoActivo } from '../../../shared/utils/eventos'
+import { esDrop } from '../../../shared/utils/categorias'
 
 /**
  * Una venta registrada desde el TPV: en un puesto, por teléfono o donde sea.
@@ -91,6 +93,21 @@ export default defineEventHandler(async (event) => {
   const nombrePersona = antesComa.trim()
   const localidad = cliente.localidad?.trim() || despuesComa.join(',').trim()
 
+  // Los Drops MCM se venden siempre a nombre de una persona: nunca al
+  // contacto genérico de ventas presenciales.
+  const catalogo = await obtenerCatalogo()
+  const porId = new Map(catalogo.productos.map((p) => [p.id, p]))
+  const llevaDrop = datos.lineas.some((l) => {
+    const producto = porId.get(l.productoId)
+    return !!producto && esDrop(producto)
+  })
+  if (llevaDrop && !cliente.delegacionId && !nombrePersona) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Los Drops MCM van a nombre de una persona: escribe su nombre.',
+    })
+  }
+
   let contactoId: string
   let esDelegacion = false
   let nombreDelegacion = ''
@@ -155,8 +172,13 @@ export default defineEventHandler(async (event) => {
   const pedido = await crearPedido({
     contact_id: contactoId,
     items: lineas,
+    /*
+      Nada de `tpv`: con `evento` ya se sabe que es del puesto, y
+      `ventapresencial` lo dice también para lo vendido en mano sin evento.
+      Lo que entra por teléfono lleva su canal y no es presencial.
+    */
     tags: [
-      'tpv',
+      ...(datos.canal === 'telefono' && !evento ? [] : ['venta-presencial']),
       esDelegacion ? 'mcmlocal' : 'particular',
       ...(evento ? ['evento', `evento-${evento.id}`] : [`canal-${datos.canal}`]),
       etiquetaPago(datos.pago),
@@ -164,7 +186,7 @@ export default defineEventHandler(async (event) => {
       datos.entrega,
       ...(hayReserva ? ['reserva'] : []),
     ],
-    description: `${evento?.nombre ?? 'TPV'} · nº ${numero} · ${esDelegacion ? nombreDelegacion : nombre}`,
+    description: `${evento?.nombre ?? 'Venta presencial'} · nº ${numero} · ${esDelegacion ? nombreDelegacion : nombre}`,
     notes: notas,
   })
 

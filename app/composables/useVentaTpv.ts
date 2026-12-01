@@ -21,6 +21,8 @@ export interface LineaTpv {
   cantidad: number
   /** Stock al añadirla. Si se pide más, la venta pasa a reservada. */
   stock: number
+  /** Es de un Drop MCM: entonces la venta tiene que ir a nombre de alguien. */
+  esDrop: boolean
 }
 
 export type PagoTpv = 'efectivo' | 'bizum' | 'datafono' | 'pendiente'
@@ -90,6 +92,7 @@ export function useVentaTpv() {
         precioCentimos: variante?.precioCentimos ?? producto.precioCentimos,
         cantidad: 1,
         stock: variante?.stock ?? producto.stock,
+        esDrop: esDrop(producto),
       })
     }
     ultimoSumado.value = { id: producto.id, vez: (ultimoSumado.value?.vez ?? 0) + 1 }
@@ -164,6 +167,11 @@ export function useVentaTpv() {
 
   async function registrar(): Promise<boolean> {
     if (registrando.value || lineas.value.length === 0) return false
+    // Los Drops MCM siempre a nombre de alguien (el servidor también lo exige).
+    if (lineas.value.some((l) => l.esDrop) && !delegacionId.value && !nombre.value.trim()) {
+      error.value = 'Los Drops MCM van a nombre de una persona: escribe su nombre.'
+      return false
+    }
     registrando.value = true
     error.value = null
 

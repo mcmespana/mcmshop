@@ -94,7 +94,7 @@ async function registrar() {
           type="text"
           autocomplete="off"
           enterkeyhint="done"
-          placeholder="Marta, Vila-real (opcional)"
+          :placeholder="v.lineas.value.some((l) => l.esDrop) ? 'Marta, Vila-real (obligatorio en drops)' : 'Marta, Vila-real (opcional)'"
           class="w-full rounded-lg border border-border bg-background px-3 py-2.5 text-base outline-none focus:border-primary"
         />
       </label>
