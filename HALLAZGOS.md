@@ -246,3 +246,52 @@ clave con permiso de escritura.
 3. **IVA**: ¿exento, o hay que aplicar un tipo a las líneas?
 4. **Almacén** del que tira el portal: ¿Castellón, o suma de los dos?
 5. Corregir el email de MCM Quintanar y añadir el de MCM Zaragoza.
+
+---
+
+## Diciembre de 2026: tags heredados, contactos y cobros (tras el Congreso de Monitores)
+
+Reconocimiento de solo lectura contra la API v2, 1 de diciembre de 2026.
+
+### Los pedidos heredan los tags de los productos
+
+Cada línea de un documento de Holded lleva los tags de su producto (`lines[].tags`),
+y el documento lleva la unión de los de sus líneas más los que se mandan. Por eso
+los pedidos del congreso llegan con `b2b`, `b2c`, `camisetasmc`, `dropsmcm`… además
+de los nuestros (`tpv`, `pagoefectivo`, `cobrado`…).
+
+- Al crear (`POST /sales-orders`) **no hay forma de mandar las líneas sin tags**: el
+  esquema no tiene `tags` por línea y los copia Holded de la ficha del producto.
+- Se podría intentar quitarlos después con `PUT /sales-orders/{id}`, pero ese PUT
+  es un **reemplazo completo** (lo que no se manda se borra, incluidas las líneas),
+  y no se ha podido probar sin tocar datos reales. **No está implementado.**
+- Lo que sí está bajo nuestro control: que los tags de producto sean pocos y
+  digan algo. Por eso `silentmerch` deja de contar como drop: un drop es `dropsmcm`.
+  **Falta quitar a mano el tag `silentmerch` de «Camisetas chulas» en Holded**; si
+  no, seguirá apareciendo en los pedidos (aunque la tienda ya no lo use).
+- Si `b2b`/`b2c` estorban en los pedidos, la alternativa es dejar de usar tags para
+  decidir quién ve qué (por ejemplo, una lista de productos en la propia tienda).
+  Es un cambio de criterio, no un arreglo: hay que decidirlo.
+
+### Cobros: qué se puede dejar cerrado desde la tienda y qué no
+
+La API v2 con esta clave **lee** pagos, tickets, facturas y movimientos de caja,
+pero **no puede**: crear facturas ni tickets de venta, convertir un pedido en
+ticket/factura, ni registrar un cobro contra un documento y una cuenta de tesorería.
+La v1 (que sí tenía `.../documents/{tipo}/{id}/pay`) rechaza esta clave. Además,
+en Holded **el cobro se registra sobre una factura o ticket, no sobre un pedido**.
+
+Lo que hacéis hoy a mano en los eventos encaja con eso: pedido → ticket de venta
+(`MAT-2026-…`, con el campo «Pedido de venta») → cobro en la cuenta.
+
+| Forma de pago | ¿Se puede automatizar el cierre? | Cómo dejarlo hilado |
+|---|---|---|
+| **Efectivo** (TPV/puesto) | Con esta API, no. Con un permiso o API que registre cobros, **sí**: se sabe el importe, la fecha y la cuenta (Caja efectivo, `57000001`), no hay nada que conciliar con el banco. | Al cerrar el puesto: convertir los pedidos `pagoefectivo`+`cobrado` del evento en tickets y cobrarlos contra **AJMCM Central – Caja efectivo**. El resumen del TPV (botón de arriba a la derecha) da el total del dispositivo para cuadrar. |
+| **Bizum** | No: hay que ver que el dinero ha llegado al banco. | Ticket + cobro en la cuenta del banco, **conciliando** con el movimiento del Bizum. |
+| **Datáfono** | No: el banco liquida al día siguiente (o en lotes, con comisión). | Ticket + cobro; conciliar con la liquidación del datáfono. |
+| **Tarjeta online (Redsys)** | El pedido ya llega marcado `cobrado` con la referencia de Redsys en la nota. El dinero **sí** llega al día siguiente y agrupado, así que el cobro hay que vincularlo vosotros al conciliar. | Igual que el datáfono, buscando por la referencia de Redsys. |
+
+**Para la venta online masiva** (sin efectivo) el trabajo diario será: filtrar
+`pagotarjeta`, convertir a ticket/factura y conciliar contra la liquidación de
+Redsys. La tienda ya deja la referencia del banco en cada pedido; lo que no puede
+hacer con la API actual es el paso de cobro.

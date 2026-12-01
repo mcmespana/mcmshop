@@ -136,6 +136,8 @@ export interface ContactoHolded {
   tags: string[]
   type: string | null
   is_person: boolean
+  mobile?: string | null
+  phone?: string | null
   bill_address: {
     address: string | null
     city: string | null
@@ -183,6 +185,8 @@ export interface NuevoContacto {
   name: string
   /** Opcional: en un puesto presencial se vende sin pedir correo. */
   email?: string
+  /** Se guarda para poder reconocer a la persona la próxima vez que compre. */
+  mobile?: string
   code?: string | null
   is_person?: boolean
   type?: 'client'

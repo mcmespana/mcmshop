@@ -85,8 +85,11 @@ export default defineEventHandler(async (event) => {
   const { lineas, totalCentimos, hayReserva } = await prepararLineas(datos.lineas, 'en-mano')
 
   const { cliente } = datos
-  const nombreBase = cliente.nombre?.trim() || (evento ? `Venta en ${evento.nombre}` : 'Venta TPV')
-  const nombre = cliente.localidad?.trim() ? `${nombreBase} (${cliente.localidad.trim()})` : nombreBase
+  // El TPV pide «Nombre y localidad» en un solo campo («Marta, Vila-real»):
+  // se separa por la primera coma para buscar a la persona sólo por su nombre.
+  const [antesComa = '', ...despuesComa] = (cliente.nombre ?? '').split(',')
+  const nombrePersona = antesComa.trim()
+  const localidad = cliente.localidad?.trim() || despuesComa.join(',').trim()
 
   let contactoId: string
   let esDelegacion = false
@@ -99,12 +102,34 @@ export default defineEventHandler(async (event) => {
     contactoId = contacto.id
     esDelegacion = true
     nombreDelegacion = contacto.name
+  } else if (!nombrePersona && !cliente.email) {
+    /*
+      Venta anónima en el puesto: todas al mismo contacto de Holded, el de
+      ventas presenciales. Antes se creaba un contacto «Venta en …» por cada
+      venta y el CRM se llenaba de fichas sin persona detrás.
+    */
+    contactoId = String(useRuntimeConfig().tpvContactoGenerico || '').trim()
+    if (!/^[a-f0-9]{24}$/.test(contactoId)) {
+      throw createError({
+        statusCode: 500,
+        statusMessage: 'Falta configurar el contacto de ventas presenciales (NUXT_TPV_CONTACTO_GENERICO).',
+      })
+    }
   } else {
+    // A título personal: se busca a la persona en Holded antes de crearla.
     contactoId = await resolverContacto(
-      { nombre, email: cliente.email, telefono: cliente.telefono, poblacion: cliente.localidad },
+      {
+        nombre: nombrePersona || cliente.email!,
+        email: cliente.email,
+        telefono: cliente.telefono,
+        poblacion: localidad || undefined,
+      },
       'b2c',
     )
   }
+
+  const nombre =
+    nombrePersona || (evento ? `Venta en ${evento.nombre}` : 'Venta TPV')
 
   const numero = await siguienteNumero(evento?.id ?? 'tpv')
   const cobrado = ['efectivo', 'bizum', 'datafono'].includes(datos.pago)
@@ -118,6 +143,7 @@ export default defineEventHandler(async (event) => {
       ? 'Entrega: ENTREGADO en mano.'
       : 'Entrega: RESERVADO — pendiente de entregar.',
     esDelegacion && cliente.nombre ? `Persona: ${cliente.nombre}.` : null,
+    localidad ? `Localidad: ${localidad}.` : null,
     cliente.telefono ? `Teléfono: ${cliente.telefono}.` : null,
     cliente.email ? `Correo: ${cliente.email}.` : null,
     datos.notas ? `Nota: ${datos.notas}` : null,

@@ -14,6 +14,9 @@ import {
   buscarContactoPorEmail,
   crearContacto,
   crearPedido,
+  esMcmLocal,
+  listarContactos,
+  type ContactoHolded,
   type LineaPedido,
 } from './holded'
 import type { LineaCorreo } from './correo'
@@ -180,18 +183,8 @@ export async function prepararLineas(
     })
   }
 
-  // El transporte urgente no lleva línea: no se sabe el precio y no se inventa.
-  // Cuando el equipo lo sepa, añade la línea en Holded, que es lo que ya hace hoy.
-  if (transporte === 'consolacion') {
-    lineas.push({
-      type: 'service',
-      name: 'Transporte Consolación',
-      description: 'Sin coste. Llega cuando alguien de la Familia Consolación vaya para allá.',
-      units: 1,
-      price: 0,
-      taxes: [],
-    })
-  }
+  // El transporte no va como línea, ni siquiera el de Consolación a coste cero:
+  // se cuenta en la nota y, si tiene coste, el equipo añade la línea en Holded.
 
   return { lineas, lineasCorreo, totalCentimos, hayReserva }
 }
@@ -224,11 +217,78 @@ export function comprobarReserva(
   }
 }
 
+function normalizarNombre(texto: string): string {
+  return texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9ñ ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Los 9 últimos dígitos: `+34 600 11 22 33` y `600112233` son el mismo móvil. */
+function normalizarTelefono(texto: string | null | undefined): string | null {
+  const digitos = (texto ?? '').replace(/\D/g, '')
+  return digitos.length >= 9 ? digitos.slice(-9) : null
+}
+
 /**
- * Resuelve el contacto de Holded, creándolo si no existe.
+ * Contactos de Holded en memoria unos minutos. Son pocos (unos cientos), pero
+ * son varias páginas de API y en un puesto se encadenan ventas cada minuto.
+ */
+let cacheContactos: { hasta: number; contactos: ContactoHolded[] } | null = null
+
+async function contactosCacheados(): Promise<ContactoHolded[]> {
+  if (cacheContactos && cacheContactos.hasta > Date.now()) return cacheContactos.contactos
+  const contactos = await listarContactos()
+  cacheContactos = { hasta: Date.now() + 3 * 60_000, contactos }
+  return contactos
+}
+
+/**
+ * Busca a la persona entre los contactos que ya hay, por teléfono y después
+ * por nombre exacto (sin tildes ni mayúsculas). Sólo se da por buena una
+ * coincidencia ÚNICA: con dos «Elia» no se adivina cuál es, se crea uno nuevo,
+ * que es más fácil de fusionar en Holded que separar dos personas mezcladas.
  *
- * Se crea el contacto real en vez de usar un genérico "Cliente web": deja el CRM
- * limpio y hace que el histórico por email funcione solo, sin lógica adicional.
+ * Las MCM Locales no se tocan: si alguien escribe «MCM Onda» a título personal
+ * no se le cuelga el pedido a la delegación.
+ */
+async function buscarContactoExistente(cliente: DatosCliente): Promise<string | null> {
+  let contactos: ContactoHolded[]
+  try {
+    contactos = (await contactosCacheados()).filter((c) => !esMcmLocal(c))
+  } catch {
+    // Si Holded no deja listar, se sigue como antes: crear el contacto.
+    return null
+  }
+
+  const telefono = normalizarTelefono(cliente.telefono)
+  if (telefono) {
+    const porTelefono = contactos.filter(
+      (c) => normalizarTelefono(c.mobile) === telefono || normalizarTelefono(c.phone) === telefono,
+    )
+    if (porTelefono.length === 1) return porTelefono[0]!.id
+  }
+
+  // En los eventos se pide «Nombre y localidad» en un solo campo («Marta,
+  // Vila-real»): se prueba con todo y con lo que va antes de la coma.
+  const candidatos = [...new Set([cliente.nombre, cliente.nombre.split(',')[0] ?? ''].map(normalizarNombre))]
+  for (const nombre of candidatos) {
+    if (nombre.length < 3) continue
+    const porNombre = contactos.filter((c) => normalizarNombre(c.name) === nombre)
+    if (porNombre.length === 1) return porNombre[0]!.id
+    if (porNombre.length > 1) return null
+  }
+  return null
+}
+
+/**
+ * Resuelve el contacto de Holded, creándolo sólo si no existe.
+ *
+ * Orden: el que ya trae la sesión → correo exacto → teléfono → nombre exacto
+ * (las dos últimas, sólo si hay una única coincidencia) → contacto nuevo.
  */
 export async function resolverContacto(
   cliente: DatosCliente,
@@ -237,17 +297,22 @@ export async function resolverContacto(
 ): Promise<string> {
   if (contactoConocido) return contactoConocido
 
-  // Sin correo (venta en un puesto) no hay con qué buscarlo: se crea con el
-  // nombre, que es lo que hay. Duplica si la misma persona vuelve a comprar, y
-  // es el precio de no pedirle datos a nadie en la cola.
   if (cliente.email) {
     const existente = await buscarContactoPorEmail(cliente.email)
     if (existente) return existente.id
   }
 
+  // A título personal se busca a la persona antes de crearla otra vez. En B2B
+  // el contacto es la delegación y llega ya resuelto por la sesión.
+  if (modo === 'b2c') {
+    const existente = await buscarContactoExistente(cliente)
+    if (existente) return existente
+  }
+
   const creado = await crearContacto({
     name: cliente.nombre,
     ...(cliente.email ? { email: cliente.email } : {}),
+    ...(cliente.telefono ? { mobile: cliente.telefono } : {}),
     type: 'client',
     is_person: modo === 'b2c',
     code: cliente.cif || null,
@@ -259,6 +324,8 @@ export async function resolverContacto(
       country_code: 'ES',
     },
   })
+  // El recién creado tiene que encontrarse en la siguiente venta.
+  cacheContactos = null
   return creado.id
 }
 
