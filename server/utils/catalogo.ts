@@ -50,6 +50,12 @@ export interface ProductoCatalogo {
   id: string
   nombre: string
   descripcion: string | null
+  /**
+   * Cuándo se envía, sacado de una línea de la descripción en Holded
+   * («Envío estimado: Final diciembre 2026»). Esa línea se quita de
+   * `descripcion` para no repetirla: la tienda la enseña aparte.
+   */
+  entregaEstimada?: string | null
   sku: string | null
   tags: string[]
   precioCentimos: number
@@ -122,6 +128,24 @@ function mapearImagenes(
         descripcion: img.description?.trim() || null,
       }
     })
+}
+
+/**
+ * La fecha de envío se escribe en Holded, en la descripción del producto, en una
+ * línea propia: «Envío estimado: Final diciembre 2026» (también vale «Entrega
+ * estimada:» o «Llega:»). Así se cambia sin tocar código.
+ */
+const LINEA_ENTREGA = /^\s*(?:env[ií]o|entrega)\s+estimad[oa]\s*:\s*(.+?)\s*$|^\s*llega\s*:\s*(.+?)\s*$/im
+
+function separarEntrega(descripcion: string | null | undefined): {
+  descripcion: string | null
+  entregaEstimada: string | null
+} {
+  const texto = descripcion?.trim() ?? ''
+  const m = texto.match(LINEA_ENTREGA)
+  if (!m) return { descripcion: texto || null, entregaEstimada: null }
+  const resto = texto.replace(m[0], '').replace(/\n{3,}/g, '\n\n').trim()
+  return { descripcion: resto || null, entregaEstimada: (m[1] ?? m[2] ?? '').trim() || null }
 }
 
 /** Lanza las peticiones de imágenes de N en N para no castigar la API. */
@@ -197,7 +221,7 @@ async function construirCatalogo(): Promise<Catalogo> {
     return {
       id: p.id,
       nombre: p.name,
-      descripcion: p.description?.trim() || null,
+      ...separarEntrega(p.description),
       sku: p.sku,
       tags: p.tags ?? [],
       precioCentimos: precioBase,

@@ -30,7 +30,8 @@ const esDeDrop = computed(() => drop.value !== null)
 
 const precio = computed(() => variante.value?.precioCentimos ?? props.producto.precioCentimos)
 const stock = computed(() => variante.value?.stock ?? props.producto.stock)
-const sinPrecioAqui = computed(() => sinPrecio(props.producto, !!evento.value))
+/** Envío estimado si se reserva: lo que diga Holded, la fecha del drop o el plazo genérico. */
+const plazo = computed(() => plazoDe(props.producto))
 /** Sin stock de algo que admite reserva: no es "sin stock", es "reserva". */
 const reserva = computed(() => esReserva(props.producto, stock.value, !evento.value))
 const aviso = computed(() => (reserva.value ? null : textoStock(stock.value)))
@@ -49,6 +50,31 @@ function alAnadir() {
 }
 
 onBeforeUnmount(() => clearTimeout(temporizador))
+
+/**
+ * Descripción: dos líneas y, si no cabe, «Leer más» para verla entera. El botón
+ * sólo sale cuando de verdad hay texto cortado (se mide, no se cuenta letras):
+ * depende del ancho de la tarjeta y del tamaño de letra de cada cual.
+ */
+const descripcionEl = ref<HTMLElement | null>(null)
+const descripcionAbierta = ref(false)
+const descripcionCortada = ref(false)
+let observadorDescripcion: ResizeObserver | null = null
+
+function medirDescripcion() {
+  const el = descripcionEl.value
+  if (!el || descripcionAbierta.value) return
+  descripcionCortada.value = el.scrollHeight > el.clientHeight + 1
+}
+
+onMounted(() => {
+  medirDescripcion()
+  if (descripcionEl.value && 'ResizeObserver' in window) {
+    observadorDescripcion = new ResizeObserver(medirDescripcion)
+    observadorDescripcion.observe(descripcionEl.value)
+  }
+})
+onBeforeUnmount(() => observadorDescripcion?.disconnect())
 </script>
 
 <template>
@@ -125,22 +151,40 @@ onBeforeUnmount(() => clearTimeout(temporizador))
         <h3 class="leading-tight font-medium" :class="esDeDrop ? 'text-[1.05rem]' : ''">
           {{ producto.nombre }}
         </h3>
-        <p v-if="producto.descripcion" class="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
-          {{ producto.descripcion }}
-        </p>
+        <template v-if="producto.descripcion">
+          <p
+            :id="`desc-${producto.id}`"
+            ref="descripcionEl"
+            class="mt-0.5 text-xs leading-relaxed whitespace-pre-line text-muted-foreground"
+            :class="descripcionAbierta ? '' : 'line-clamp-2'"
+          >
+            {{ producto.descripcion }}
+          </p>
+          <button
+            v-if="descripcionCortada || descripcionAbierta"
+            type="button"
+            class="toque mt-0.5 text-xs font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-2 transition hover:decoration-foreground"
+            :aria-expanded="descripcionAbierta"
+            :aria-controls="`desc-${producto.id}`"
+            @click="descripcionAbierta = !descripcionAbierta"
+          >
+            {{ descripcionAbierta ? 'Leer menos' : 'Leer más' }}
+          </button>
+        </template>
       </div>
 
       <SelectorVariante v-model="variante" :producto="producto" />
 
       <p v-if="reserva" class="text-xs leading-snug text-muted-foreground">
         {{ TEXTO_RESERVA }}
+        <span class="mt-0.5 block">Envío estimado: <span class="font-medium text-foreground">{{ plazo }}</span></span>
       </p>
       <p v-else-if="stock < 0" class="text-xs leading-snug text-warn">
         {{ AVISO_SIN_STOCK }}
       </p>
 
       <div class="mt-auto flex items-center justify-between gap-2 pt-1">
-        <span v-if="!sinPrecioAqui" class="text-lg font-semibold tabular-nums">{{
+        <span class="text-lg font-semibold tabular-nums">{{
           formatearEuros(precio)
         }}</span>
 

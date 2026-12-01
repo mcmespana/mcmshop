@@ -42,4 +42,6 @@ export default defineNitroPlugin(() => {
   // Los contadores de número de pedido no caducan: un número repetido en el mismo
   // evento es justo lo que no puede pasar en la cola de un puesto.
   almacen.mount('contadores', upstash({ url, token, base: 'mcmshop:contadores' }))
+  // El teléfono de quien entra con Google (server/utils/perfil.ts): sin caducidad.
+  almacen.mount('perfiles', upstash({ url, token, base: 'mcmshop:perfiles' }))
 })

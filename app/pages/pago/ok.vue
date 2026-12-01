@@ -7,15 +7,17 @@
  * bien y se le vacía el carrito. Por eso el texto no promete "pedido confirmado"
  * de forma tajante: si algo hubiera fallado por detrás, el equipo lo ve y avisa.
  */
-const { vaciar, hayReserva } = useCarrito()
+const { vaciar, hayReserva, plazoReserva } = useCarrito()
 /** Se mira antes de vaciar el carrito, que es de donde sale. */
 const conReserva = ref(false)
+const plazo = ref('')
 const { evento } = useEvento()
 const { tiques, cargar } = useTiques()
 const ruta = useRoute()
 
 onMounted(() => {
   conReserva.value = hayReserva.value
+  plazo.value = plazoReserva.value
   vaciar()
   // En el puesto, lo que hay que enseñar es el tique, no esta pantalla: se
   // guardó antes de ir al banco y allí se espera a que el cobro se confirme.
@@ -47,7 +49,7 @@ useSeoMeta({ title: 'Pago recibido' })
         >
           Reserva
         </span>
-        Te avisamos cuando llegue, en {{ PLAZO_RESERVA }}.
+        Envío estimado: {{ plazo }}. Te avisamos en cuanto esté.
       </p>
 
       <div class="mx-auto mt-6 max-w-sm text-left">

@@ -51,15 +51,27 @@ export function tieneTag(producto: ConTags, tag: string): boolean {
 const TAG_DROP = /^(?:drops?(?:mcm)?|drop(\d{1,3})([a-z\u00e0-\u00ff]*))$/
 
 /**
- * Nombre de cada drop cuando el tag no lo trae. Si en Holded se etiqueta
- * `drop001-esenciales`, manda el tag; esto es el respaldo para `drop001` a secas.
+ * Lo que la tienda sabe de cada drop y no cabe en un tag de Holded.
+ *
+ *   nombre   «Esenciales». Si el tag lo trae (`drop001-esenciales`), manda el tag.
+ *   entrega  Envío estimado de respaldo. Lo normal es escribirlo en Holded, en
+ *            la descripción del producto («Envío estimado: Final diciembre
+ *            2026»), que manda sobre esto (ver `separarEntrega` en catalogo.ts).
+ *
+ * Para un drop nuevo: añadir su número aquí y cambiar `DROP_ACTUAL`.
  */
-const NOMBRES_DROP: Record<string, string> = {
-  '001': 'Esenciales',
+export const DROPS: Record<string, { nombre?: string; entrega?: string }> = {
+  '001': { nombre: 'Esenciales', entrega: 'finales de diciembre de 2026' },
 }
 
+/**
+ * El drop al que pertenece un producto etiquetado sólo con `dropsmcm`, sin
+ * número. Así en Holded basta con un tag y los datos del drop viven aquí.
+ */
+export const DROP_ACTUAL = '001'
+
 export interface InfoDrop {
-  /** "001", o null si el producto es un drop sin número. */
+  /** "001". Un producto con sólo `dropsmcm` es del `DROP_ACTUAL`. */
   numero: string | null
   /** "Esenciales", o null si no se sabe. */
   nombre: string | null
@@ -70,9 +82,9 @@ export function dropDe(producto: ConTags): InfoDrop | null {
   for (const t of producto.tags) {
     const m = normalizarTag(t).match(TAG_DROP)
     if (!m) continue
-    const numero = m[1] ? m[1].padStart(3, '0') : null
+    const numero = m[1] ? m[1].padStart(3, '0') : DROP_ACTUAL
     const delTag = m[2] ? m[2].charAt(0).toUpperCase() + m[2].slice(1) : null
-    return { numero, nombre: delTag ?? (numero ? (NOMBRES_DROP[numero] ?? null) : null) }
+    return { numero, nombre: delTag ?? DROPS[numero]?.nombre ?? null }
   }
   return null
 }
@@ -96,24 +108,35 @@ export function esReservable(producto: ConTags): boolean {
  * stock de lo elegido: si hay en el armario, se vende como cualquier otra cosa.
  *
  * Pedido online (`soloReserva`): los Drops MCM se piden siempre como reserva, haya
- * stock o no (ver `sinPrecio`). El resto de productos reservables sólo son reserva
+ * stock o no: se pagan ya y se encargan. El resto de productos reservables sólo son reserva
  * cuando no queda stock. En el puesto y en el TPV se sigue vendiendo lo que hay.
  */
 export function esReserva(producto: ConTags, stock: number, soloReserva = false): boolean {
   return esReservable(producto) && ((soloReserva && esDrop(producto)) || stock <= 0)
 }
 
+/** Envío estimado de las reservas que no dicen otro. Va tras «Envío estimado:». */
+export const PLAZO_RESERVA = 'en 2 meses como mucho'
+
 /**
- * Los Drops MCM no enseñan precio en la tienda online ni se pagan por delante: se
- * reservan y el equipo escribe después. Todo lo demás lleva su precio de siempre.
- * En un puesto sí hay precio, porque ahí se cobra.
+ * Envío estimado de una reserva de este producto, para poner tras «Envío
+ * estimado:». Primero lo que diga su descripción en Holded, luego la fecha de
+ * su drop aquí, y si no, el plazo genérico.
  */
-export function sinPrecio(producto: ConTags, enPuesto: boolean): boolean {
-  return !enPuesto && esDrop(producto)
+export function plazoDe(producto: ConTags & { entregaEstimada?: string | null }): string {
+  if (producto.entregaEstimada) return producto.entregaEstimada
+  const drop = dropDe(producto)
+  return (drop?.numero && DROPS[drop.numero]?.entrega) || PLAZO_RESERVA
 }
 
-/** Plazo que prometemos para las reservas. Sale en la tarjeta, el checkout y el correo. */
-export const PLAZO_RESERVA = '2 meses como mucho'
+/**
+ * Un solo plazo para varias reservas: si todas dicen lo mismo, ése; si no, el
+ * genérico, que es el que cubre a todas.
+ */
+export function plazoComun(plazos: Array<string | null | undefined>): string {
+  const distintos = [...new Set(plazos.filter((p): p is string => !!p))]
+  return distintos.length === 1 ? distintos[0]! : PLAZO_RESERVA
+}
 
 export type IdCategoria = 'drop' | 'panuelo' | 'camiseta' | 'sudadera' | 'otros'
 

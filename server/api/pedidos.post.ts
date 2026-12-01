@@ -1,8 +1,9 @@
 import { z } from 'zod'
 import { avisoEquipo, confirmacionCliente } from '../utils/correo'
 import { limitarPeticiones } from '../utils/limite'
-import { crearPedidoCompleto } from '../utils/pedido'
-import { leerSesion } from '../utils/sesion'
+import { crearPedidoCompleto, nombreMcmLocal } from '../utils/pedido'
+import { leerSesion, type Sesion } from '../utils/sesion'
+import { guardarTelefono } from '../utils/perfil'
 import { eventoActivo } from '../../shared/utils/eventos'
 
 const esquemaBase = z.object({
@@ -43,6 +44,11 @@ const esquemaBase = z.object({
   }),
   /** Persona concreta que hace el pedido dentro de la delegación. */
   personaContacto: z.string().max(120).optional(),
+  /** Pedido personal que se hace llegar a través de esta MCM Local (contacto de Holded). */
+  mcmLocalEntrega: z
+    .string()
+    .regex(/^[a-f0-9]{24}$/)
+    .optional(),
   notas: z.string().max(1000).optional(),
 })
 
@@ -75,6 +81,14 @@ export const esquemaPedido = esquemaBase.superRefine((datos, ctx) => {
     return
   }
   if (!datos.cliente.email) ctx.addIssue({ code: 'custom', message: 'email', path: ['cliente'] })
+  // Por ahora los pedidos personales sólo van con Transporte Consolación (o a
+  // través de su MCM Local, que también lo es). La mensajería, sólo delegaciones.
+  if (datos.modo === 'b2c' && datos.transporte === 'mensajeria') {
+    ctx.addIssue({ code: 'custom', message: 'sin-mensajeria', path: ['transporte'] })
+  }
+  if (datos.mcmLocalEntrega && (datos.modo !== 'b2c' || datos.transporte !== 'consolacion')) {
+    ctx.addIssue({ code: 'custom', message: 'mcmlocal', path: ['mcmLocalEntrega'] })
+  }
   if (
     datos.formaDePago === 'efectivo' ||
     datos.formaDePago === 'datafono' ||
@@ -88,13 +102,32 @@ export const esquemaPedido = esquemaBase.superRefine((datos, ctx) => {
 export const MENSAJE_EVENTO_CERRADO =
   'El evento ya ha terminado, así que no se puede pagar en el puesto. Recarga la página para pedir online.'
 
+/** La MCM Local elegida para la entrega existe y es una MCM Local. Si no, 400. */
+export async function comprobarMcmLocalEntrega(id: string | undefined): Promise<void> {
+  if (!id) return
+  if (!(await nombreMcmLocal(id))) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Esa MCM Local no aparece. Elige otra de la lista o pon tu dirección.',
+    })
+  }
+}
+
+/** Con la sesión iniciada, el teléfono que escribe se recuerda para la próxima vez. */
+export async function recordarTelefono(sesion: Sesion | null, telefono: string | undefined): Promise<void> {
+  if (!sesion || sesion.esDelegacion || !telefono) return
+  await guardarTelefono(sesion.email, telefono).catch(() => {})
+}
+
 export function errorDeValidacion(error: z.ZodError): never {
-  const cerrado = error.issues.some((i) => i.message === 'evento-cerrado')
+  const motivo = (m: string) => error.issues.some((i) => i.message === m)
   throw createError({
     statusCode: 400,
-    statusMessage: cerrado
+    statusMessage: motivo('evento-cerrado')
       ? MENSAJE_EVENTO_CERRADO
-      : 'Faltan datos del pedido o el carrito está vacío. Revisa el formulario.',
+      : motivo('sin-mensajeria')
+        ? 'Por ahora los pedidos personales sólo se envían con Transporte Consolación.'
+        : 'Faltan datos del pedido o el carrito está vacío. Revisa el formulario.',
   })
 }
 
@@ -133,9 +166,11 @@ export default defineEventHandler(async (event) => {
   )
   if (yaHecho) return { id: yaHecho.id, numero: yaHecho.numero ?? null, repetido: true }
 
+  await comprobarMcmLocalEntrega(datos.mcmLocalEntrega)
   const sesion = await leerSesion(event)
+  await recordarTelefono(sesion, datos.cliente.telefono)
 
-  const { id, totalCentimos, lineasCorreo, numero } = await crearPedidoCompleto(
+  const { id, totalCentimos, lineasCorreo, numero, entregaMcmLocal } = await crearPedidoCompleto(
     {
       ...datos,
       contactoConocido:
@@ -158,6 +193,7 @@ export default defineEventHandler(async (event) => {
     transporte: datos.transporte,
     notas: datos.notas,
     evento: eventoActivo(datos.evento)?.nombre,
+    entregaMcmLocal: entregaMcmLocal ?? undefined,
   }
   event.waitUntil(
     Promise.allSettled([

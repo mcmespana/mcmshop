@@ -367,6 +367,29 @@ quita los guiones):
 | `cobrado` / `sincobrar` | Si ya está cobrado (tarjeta web, o lo marca el TPV) |
 | `entregado` / `reservado` | Sólo TPV: si se lo ha llevado |
 
+**Drops MCM y reservas en la web:**
+
+- Los drops se **pagan al reservarlos** (tarjeta por defecto; también Bizum o
+  transferencia). No hay «pagar más adelante» si el carrito lleva un drop.
+- **Envío estimado:** se escribe en Holded, en la descripción del producto, en una
+  línea propia: `Envío estimado: Final diciembre 2026`. La tienda la quita de la
+  descripción y la enseña aparte (tarjeta, checkout, correo y nota del pedido). Si
+  no hay línea, usa la fecha del drop en `shared/utils/categorias.ts` (`DROPS`), y
+  si tampoco, «en 2 meses como mucho».
+- **Pedidos personales:** sólo Transporte Consolación (la mensajería, por ahora,
+  sólo delegaciones). Primera opción: **«Enviar a través de mi MCM Local»**, que
+  quita la dirección; el pedido lleva el tag `entregamcmlocal` y la MCM Local en la
+  nota y en la descripción.
+- **Teléfono:** con la sesión de Google iniciada, el que se escribe se recuerda
+  (en Redis, `mcmshop:perfiles`) y la próxima vez sale relleno. Si no hay, se usa el
+  de su ficha de Holded.
+
+**Pago con tarjeta, de punta a punta:** la tienda guarda el carrito, el banco cobra
+y avisa a `/api/pago/notificacion` (firmado), y **sólo entonces** se crea el pedido
+en Holded con `pagotarjeta` + `cobrado` y la referencia del banco en la nota. Si el
+banco avisa dos veces, no se duplica; una firma falsa se rechaza. El cobro en sí se
+concilia al día siguiente con la liquidación de Redsys (ver `HALLAZGOS.md`).
+
 **A qué contacto va cada venta:**
 
 - **TPV sin nombre ni correo** → siempre al contacto «Venta Camisetas/Sudaderas MC

@@ -16,12 +16,13 @@ import {
   crearPedido,
   esMcmLocal,
   listarContactos,
+  obtenerContacto,
   type ContactoHolded,
   type LineaPedido,
 } from './holded'
 import type { LineaCorreo } from './correo'
 import { EVENTOS } from '../../shared/utils/eventos'
-import { esDrop, esReserva, PLAZO_RESERVA } from '../../shared/utils/categorias'
+import { esDrop, esReserva, plazoComun, plazoDe } from '../../shared/utils/categorias'
 import { siguienteNumero } from './numeracion'
 
 export interface LineaSolicitada {
@@ -86,6 +87,21 @@ export interface SolicitudPedido {
   contactoConocido?: string | null
   /** Id del evento presencial en que se ha hecho. Se comprueba que esté activo al recibirlo. */
   evento?: string
+  /**
+   * Pedido personal que se hace llegar a través de una MCM Local (su contacto de
+   * Holded). Entonces no hay dirección: lo lleva la delegación.
+   */
+  mcmLocalEntrega?: string
+}
+
+/**
+ * Nombre de la MCM Local por la que se entrega un pedido personal, o null si
+ * ese id no es una MCM Local. Se comprueba al recibir el pedido (y antes de
+ * mandar al banco): con el cobro hecho ya no se puede rechazar.
+ */
+export async function nombreMcmLocal(id: string): Promise<string | null> {
+  const contacto = await obtenerContacto(id).catch(() => null)
+  return contacto && esMcmLocal(contacto) ? contacto.name : null
 }
 
 export interface PedidoPreparado {
@@ -94,6 +110,10 @@ export interface PedidoPreparado {
   totalCentimos: number
   /** Si alguna línea es una reserva: se pide sin stock y se encarga aparte. */
   hayReserva: boolean
+  /** Lleva algún Drop MCM: se paga siempre por delante. */
+  hayDrop: boolean
+  /** Envío estimado de lo reservado («Final diciembre 2026»). */
+  plazoReserva: string
 }
 
 const TEXTO_TRANSPORTE = {
@@ -127,6 +147,8 @@ export async function prepararLineas(
   const lineasCorreo: LineaCorreo[] = []
   let totalCentimos = 0
   let hayReserva = false
+  let hayDrop = false
+  const plazos: string[] = []
 
   for (const pedida of lineasPedidas) {
     const producto = porId.get(pedida.productoId)
@@ -155,9 +177,13 @@ export async function prepararLineas(
     // si entre medias ha llegado stock, ya no es reserva y se puede mandar.
     const reserva = esReserva(producto, variante?.stock ?? producto.stock, soloReserva)
     if (reserva) hayReserva = true
+    if (esDrop(producto)) hayDrop = true
+    if (reserva) plazos.push(plazoDe(producto))
     // En la línea, para que al encargar se vea de un vistazo qué hay que pedir.
-    // Los drops online llevan «DROP» delante: «Mis pedidos» lo usa para no enseñar importes.
-    const descripcion = [soloReserva && esDrop(producto) ? 'DROP' : null, reserva ? 'RESERVA' : null, variante?.etiqueta ?? null]
+    // (Antes los drops online llevaban «DROP» delante para no enseñar importes en
+    // «Mis pedidos»; ahora se pagan, así que ya no. Los pedidos viejos lo siguen
+    // llevando y «Mis pedidos» los sigue tratando igual.)
+    const descripcion = [reserva ? 'RESERVA' : null, variante?.etiqueta ?? null]
       .filter(Boolean)
       .join(' · ')
 
@@ -179,14 +205,14 @@ export async function prepararLineas(
       cantidad: pedida.cantidad,
       precioCentimos: precio,
       reserva,
-      sinPrecio: soloReserva && esDrop(producto),
+      ...(reserva ? { plazo: plazoDe(producto) } : {}),
     })
   }
 
   // El transporte no va como línea, ni siquiera el de Consolación a coste cero:
   // se cuenta en la nota y, si tiene coste, el equipo añade la línea en Holded.
 
-  return { lineas, lineasCorreo, totalCentimos, hayReserva }
+  return { lineas, lineasCorreo, totalCentimos, hayReserva, hayDrop, plazoReserva: plazoComun(plazos) }
 }
 
 /**
@@ -202,7 +228,15 @@ export function comprobarReserva(
   hayReserva: boolean,
   solicitud: Pick<SolicitudPedido, 'evento' | 'cliente'>,
   formaDePago: FormaDePago,
+  hayDrop = false,
 ): void {
+  // Los Drops MCM se pagan al reservarlos: es lo que encarga la tanda.
+  if (formaDePago === 'pendiente' && hayDrop) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'Los Drops MCM se pagan al reservarlos. Elige cómo pagarlo.',
+    })
+  }
   if (formaDePago === 'pendiente' && !hayReserva) {
     throw createError({
       statusCode: 409,
@@ -342,8 +376,10 @@ export async function crearPedidoCompleto(
   /** Número corto para el tique del puesto. Sólo en ventas de evento. */
   numero: string | null
   hayReserva: boolean
+  /** Nombre de la MCM Local por la que se entrega, para el correo. */
+  entregaMcmLocal: string | null
 }> {
-  const { lineas, lineasCorreo, totalCentimos, hayReserva } = await prepararLineas(
+  const { lineas, lineasCorreo, totalCentimos, hayReserva, hayDrop, plazoReserva } = await prepararLineas(
     solicitud.lineas,
     solicitud.transporte,
     !solicitud.evento,
@@ -351,7 +387,7 @@ export async function crearPedidoCompleto(
 
   // Con tarjeta ya se comprobó antes de mandar al banco (pago/iniciar): aquí el
   // cobro está hecho y tumbar el pedido sería cobrar sin dejar rastro.
-  if (formaDePago !== 'tarjeta') comprobarReserva(hayReserva, solicitud, formaDePago)
+  if (formaDePago !== 'tarjeta') comprobarReserva(hayReserva, solicitud, formaDePago, hayDrop)
 
   const contactoId = await resolverContacto(
     solicitud.cliente,
@@ -364,6 +400,11 @@ export async function crearPedidoCompleto(
   // aquí) pasada la medianoche.
   const evento = EVENTOS.find((e) => e.id === solicitud.evento) ?? null
   const numero = evento ? await siguienteNumero(evento.id) : null
+  // Ya validada al recibir el pedido; si ahora no se lee, el pedido sale igual
+  // con el id en la nota (con tarjeta el cobro ya está hecho).
+  const entregaMcmLocal = solicitud.mcmLocalEntrega
+    ? ((await nombreMcmLocal(solicitud.mcmLocalEntrega)) ?? `MCM Local ${solicitud.mcmLocalEntrega}`)
+    : null
 
   const textoPago = {
     transferencia: 'transferencia — pendiente de confirmar',
@@ -378,7 +419,9 @@ export async function crearPedidoCompleto(
     evento
       ? `Venta en el evento «${evento.nombre}», tique nº ${numero}, hecha por la persona desde su móvil.`
       : `Pedido hecho desde la tienda web (${solicitud.modo === 'b2b' ? 'MCM Local' : 'particular'}).`,
-    `Transporte: ${TEXTO_TRANSPORTE[solicitud.transporte]}.`,
+    entregaMcmLocal
+      ? `Entrega: A TRAVÉS DE LA MCM LOCAL «${entregaMcmLocal}» (Transporte Consolación). Sin dirección: se le da a la delegación y ella se lo hace llegar.`
+      : `Transporte: ${TEXTO_TRANSPORTE[solicitud.transporte]}.`,
     solicitud.transporte === 'consolacion'
       ? solicitud.fechaLimite
         ? `Fecha límite deseada: ${formatearFecha(solicitud.fechaLimite)}.`
@@ -386,7 +429,7 @@ export async function crearPedidoCompleto(
       : null,
     `Pago: ${textoPago}.`,
     hayReserva
-      ? `RESERVA: las líneas marcadas «RESERVA» se encargan aparte. Avisar al cliente cuando lleguen (${PLAZO_RESERVA}).`
+      ? `RESERVA: las líneas marcadas «RESERVA» se encargan aparte. Avisar al cliente cuando lleguen (envío estimado: ${plazoReserva}).`
       : null,
     solicitud.personaContacto ? `Persona de contacto: ${solicitud.personaContacto}.` : null,
     solicitud.cliente.telefono ? `Teléfono: ${solicitud.cliente.telefono}.` : null,
@@ -409,10 +452,13 @@ export async function crearPedidoCompleto(
       etiquetaPago(formaDePago),
       ...(formaDePago === 'tarjeta' ? ['cobrado'] : []),
       ...(hayReserva ? ['reserva'] : []),
+      ...(entregaMcmLocal ? ['entrega-mcmlocal'] : []),
     ],
     description: evento
       ? `${evento.nombre} · nº ${numero} · ${solicitud.cliente.nombre}`
-      : `Pedido web de ${solicitud.cliente.nombre}`,
+      : entregaMcmLocal
+        ? `Pedido web de ${solicitud.cliente.nombre} · vía ${entregaMcmLocal}`
+        : `Pedido web de ${solicitud.cliente.nombre}`,
     notes: notas,
     ...(solicitud.personaContacto
       ? { custom_fields: [{ field: 'persona_contacto', value: solicitud.personaContacto }] }
@@ -428,5 +474,5 @@ export async function crearPedidoCompleto(
     }
   }
 
-  return { id: pedido.id, totalCentimos, lineasCorreo, numero, hayReserva }
+  return { id: pedido.id, totalCentimos, lineasCorreo, numero, hayReserva, entregaMcmLocal }
 }
