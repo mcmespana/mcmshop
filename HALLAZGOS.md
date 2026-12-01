@@ -275,23 +275,33 @@ de los nuestros (`tpv`, `pagoefectivo`, `cobrado`…).
 
 ### Cobros: qué se puede dejar cerrado desde la tienda y qué no
 
-La API v2 con esta clave **lee** pagos, tickets, facturas y movimientos de caja,
-pero **no puede**: crear facturas ni tickets de venta, convertir un pedido en
-ticket/factura, ni registrar un cobro contra un documento y una cuenta de tesorería.
-La v1 (que sí tenía `.../documents/{tipo}/{id}/pay`) rechaza esta clave. Además,
-en Holded **el cobro se registra sobre una factura o ticket, no sobre un pedido**.
+> **Corregido el 1 de diciembre.** Una primera lectura decía que la API no podía
+> crear tickets ni registrar cobros. Sí puede: `POST /sales-receipts` crea el ticket
+> y `POST /sales-receipts/{id}/payments` (`amount`, `date`, `treasury_id`) lo cobra
+> en la cuenta de tesorería que se diga. Lo que **no** hay es «Convertir» un pedido:
+> el ticket se crea aparte con sus líneas y se intenta colgar del pedido con
+> `from: { id, doc_type: 'salesorder' }`, que es lo que deja Holded al convertir a
+> mano (no está documentado para crear; si se rechaza, se crea sin él).
 
-Lo que hacéis hoy a mano en los eventos encaja con eso: pedido → ticket de venta
-(`MAT-2026-…`, con el campo «Pedido de venta») → cobro en la cuenta.
+Modelo, copiado de lo que el equipo hizo a mano con los drops del congreso (ticket
+de «Ana Crack Ayora», nº 059): ticket **en borrador y sin número**, `from` → el
+pedido, nota «Pedido de venta #», cobro por el total en **AJMCM Central - Caja
+efectivo** (`6658aa9437a59c8bde093f2b`), y el pedido queda «completado».
 
-| Forma de pago | ¿Se puede automatizar el cierre? | Cómo dejarlo hilado |
+**Probado contra Holded el 1 de diciembre y descartado.** El ticket se crea y se
+cobra bien en la caja de efectivo, pero **no hay forma de enlazarlo al pedido** por
+la API: no existe «Convertir» y el campo `from` se ignora (probado con cinco nombres
+de campo distintos; los tickets de prueba se borraron). Un ticket suelto, sin el
+vínculo con su pedido, es más lío que hacerlo a mano, así que **la tienda no crea
+tickets**: el equipo sigue usando «Convertir» en Holded, que deja el ticket colgado
+del pedido y el pedido completado. Si algún día la API permite convertir, el
+código de la prueba está en el historial de git (`server/utils/ticket.ts`).
+
+| Forma de pago | ¿Se cierra solo? | Por qué |
 |---|---|---|
-| **Efectivo** (TPV/puesto) | Con esta API, no. Con un permiso o API que registre cobros, **sí**: se sabe el importe, la fecha y la cuenta (Caja efectivo, `57000001`), no hay nada que conciliar con el banco. | Al cerrar el puesto: convertir los pedidos `pagoefectivo`+`cobrado` del evento en tickets y cobrarlos contra **AJMCM Central – Caja efectivo**. El resumen del TPV (botón de arriba a la derecha) da el total del dispositivo para cuadrar. |
-| **Bizum** | No: hay que ver que el dinero ha llegado al banco. | Ticket + cobro en la cuenta del banco, **conciliando** con el movimiento del Bizum. |
-| **Datáfono** | No: el banco liquida al día siguiente (o en lotes, con comisión). | Ticket + cobro; conciliar con la liquidación del datáfono. |
-| **Tarjeta online (Redsys)** | El pedido ya llega marcado `cobrado` con la referencia de Redsys en la nota. El dinero **sí** llega al día siguiente y agrupado, así que el cobro hay que vincularlo vosotros al conciliar. | Igual que el datáfono, buscando por la referencia de Redsys. |
+| **Efectivo, drops (TPV)** | Se podría, pero **no**: la API no enlaza el ticket al pedido | «Convertir» a mano y cobrar en la Caja efectivo. |
+| **Efectivo, camisetas de monitores** | No, a propósito | Se venden sin nombre y se juntan en un ticket a mano. |
+| **Bizum** | No | Hay que ver el movimiento en el banco y conciliarlo. |
+| **Datáfono** | No | El banco liquida al día siguiente (o en lotes, con comisión). |
+| **Tarjeta online (Redsys)** | No (todavía) | Llega `cobrado` con la referencia de Redsys en la nota, pero el dinero entra al día siguiente y agrupado: el cobro se vincula al conciliar. |
 
-**Para la venta online masiva** (sin efectivo) el trabajo diario será: filtrar
-`pagotarjeta`, convertir a ticket/factura y conciliar contra la liquidación de
-Redsys. La tienda ya deja la referencia del banco en cada pedido; lo que no puede
-hacer con la API actual es el paso de cobro.

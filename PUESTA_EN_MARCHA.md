@@ -359,7 +359,8 @@ quita los guiones):
 
 | Etiqueta | Cuándo |
 |---|---|
-| `tiendaweb` / `tpv` | De dónde viene |
+| `tiendaweb` | Pedido hecho desde la web (también el del móvil en un evento) |
+| `ventapresencial` | Apuntado en el TPV en un evento o en mano (lo de teléfono no) |
 | `evento` + `evento<id>` | Vendido en un evento |
 | `canaltelefono` / `canalotro` | TPV sin evento |
 | `pagoefectivo`, `pagobizum`, `pagodatafono`, `pagotarjeta`, `pagopendiente` | Cómo paga (`pagotarjeta` es online por Redsys; `pagodatafono`, la tarjeta en el puesto) |
@@ -371,6 +372,7 @@ quita los guiones):
 - **TPV sin nombre ni correo** → siempre al contacto «Venta Camisetas/Sudaderas MC
   Presenciales» (`NUXT_TPV_CONTACTO_GENERICO`; ya viene puesto en el código, sólo
   hace falta la variable si se quiere cambiar).
+- **Drops MCM en el TPV**: siempre con nombre; sin él no deja registrar la venta.
 - **A título personal** (TPV, evento o web): se busca primero por correo, luego por
   teléfono y luego por **nombre exacto** (sin tildes ni mayúsculas; en «Marta,
   Vila-real» se busca «Marta, Vila-real» y «Marta»). Sólo se reutiliza si hay **una
