@@ -479,6 +479,13 @@ lo que va a pasar dicho antes de que pase.
   ve, un brillo la cruza una vez (y otra al pasar el ratón). En la cabecera de la
   sección, el número del drop entra **cifra a cifra**, como un marcador. Sin glow ni
   degradado de fondo. **Es para los drops; no lo copies a otras tarjetas.**
+- **Tocar una foto de producto la abre en grande** (`VisorFotos`), no pasa a la
+  siguiente: para eso se desliza sobre la tarjeta o se usan los puntos. El visor es
+  **siempre oscuro** (la foto se juzga mejor sobre negro), sale volando desde la tarjeta
+  y vuelve a ella al cerrar, y tiene los gestos de la galería del móvil: pellizcar,
+  doble toque, rueda, deslizar a los lados y hacia abajo para cerrar. Pinta primero la
+  foto mediana (ya en caché), luego la de 1280 px y **la original de Holded sólo al
+  ampliar**, que es cuando se nota y cuando compensa bajar varios megas.
 - **Camisetas y sudaderas: separadas en los chips, juntas en las secciones.** Con dos o
   tres productos de cada, dos secciones quedaban cojas. Filtrar sí separa.
 - **Las tarjetas normales del catálogo no se levantan al pasar el ratón** (§5.3): borde

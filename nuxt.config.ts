@@ -79,6 +79,12 @@ export default defineNuxtConfig({
     tpvClave: '',
     /** `true` abre el TPV sin clave. Temporal: se cierra quitando NUXT_TPV_LIBRE. */
     tpvLibre: false,
+    /**
+     * Contacto de Holded al que van las ventas del TPV hechas sin nombre ni
+     * correo («Venta Camisetas/Sudaderas MC Presenciales»). Se puede cambiar con
+     * NUXT_TPV_CONTACTO_GENERICO sin tocar código.
+     */
+    tpvContactoGenerico: '6b0eaad8caf01d112e0d1d33',
     public: {
       siteUrl: 'http://localhost:3000',
     },

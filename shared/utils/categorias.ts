@@ -14,8 +14,6 @@
  *   drop001      Lo mismo, diciendo de qué drop es. Puede llevar el nombre pegado:
  *                `drop001-esenciales` (Holded lo guarda como `drop001esenciales`)
  *                sale como "Drop 001 · Esenciales".
- *   silentmerch  El nombre antiguo de los drops. Se sigue entendiendo, como Drop 001,
- *                para no tener que reetiquetar nada en Holded el día del cambio.
  *   reserva      Se puede pedir aunque no haya stock: se encarga para quien lo
  *                pide. Sin stock no sale "Sin stock", sale "Reserva".
  *
@@ -45,13 +43,16 @@ export function tieneTag(producto: ConTags, tag: string): boolean {
   return producto.tags.some((t) => normalizarTag(t) === buscado)
 }
 
-/** `drop`, `drops`, `dropmcm`, `dropsmcm`, `drop001`, `drop001esenciales`… y el antiguo `silentmerch`. */
-const TAG_DROP = /^(?:drops?(?:mcm)?|drop(\d{1,3})([a-z\u00e0-\u00ff]*)|silentmerch)$/
+/**
+ * `dropsmcm` (el de siempre), y también `drop`, `dropmcm`, `drop001`,
+ * `drop001esenciales`… El antiguo `silentmerch` ya NO cuenta: un producto es
+ * drop porque lleva `dropsmcm`, y así es como aparece también en los pedidos.
+ */
+const TAG_DROP = /^(?:drops?(?:mcm)?|drop(\d{1,3})([a-z\u00e0-\u00ff]*))$/
 
 /**
  * Nombre de cada drop cuando el tag no lo trae. Si en Holded se etiqueta
- * `drop001-esenciales`, manda el tag; esto es el respaldo para `drop001` a secas
- * y para lo que sigue etiquetado como `silentmerch`.
+ * `drop001-esenciales`, manda el tag; esto es el respaldo para `drop001` a secas.
  */
 const NOMBRES_DROP: Record<string, string> = {
   '001': 'Esenciales',
@@ -69,8 +70,7 @@ export function dropDe(producto: ConTags): InfoDrop | null {
   for (const t of producto.tags) {
     const m = normalizarTag(t).match(TAG_DROP)
     if (!m) continue
-    const legado = normalizarTag(t) === 'silentmerch'
-    const numero = m[1] ? m[1].padStart(3, '0') : legado ? '001' : null
+    const numero = m[1] ? m[1].padStart(3, '0') : null
     const delTag = m[2] ? m[2].charAt(0).toUpperCase() + m[2].slice(1) : null
     return { numero, nombre: delTag ?? (numero ? (NOMBRES_DROP[numero] ?? null) : null) }
   }

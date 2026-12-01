@@ -366,7 +366,21 @@ quita los guiones):
 | `cobrado` / `sincobrar` | Si ya está cobrado (tarjeta web, o lo marca el TPV) |
 | `entregado` / `reservado` | Sólo TPV: si se lo ha llevado |
 
-Las ventas sin correo crean un contacto nuevo con el nombre que se dé.
+**A qué contacto va cada venta:**
+
+- **TPV sin nombre ni correo** → siempre al contacto «Venta Camisetas/Sudaderas MC
+  Presenciales» (`NUXT_TPV_CONTACTO_GENERICO`; ya viene puesto en el código, sólo
+  hace falta la variable si se quiere cambiar).
+- **A título personal** (TPV, evento o web): se busca primero por correo, luego por
+  teléfono y luego por **nombre exacto** (sin tildes ni mayúsculas; en «Marta,
+  Vila-real» se busca «Marta, Vila-real» y «Marta»). Sólo se reutiliza si hay **una
+  única** coincidencia; con dos contactos del mismo nombre se crea uno nuevo para
+  no mezclar personas. Nunca se cuelga de una MCM Local.
+- Al crear un contacto se guarda también el teléfono, para reconocerlo la próxima vez.
+
+**Etiquetas que llegan solas de los productos.** Holded copia en cada línea, y de
+ahí al pedido, los tags del producto (`b2b`, `b2c`, `camisetasmc`, `dropsmcm`…). La
+API no deja crear el pedido sin ellos; ver `HALLAZGOS.md`.
 
 **Los números son correlativos por evento** (001, 002, 003…), compartidos entre la
 web y el TPV, gracias a Redis (punto 5.3). Para comprobar que Redis está conectado:
