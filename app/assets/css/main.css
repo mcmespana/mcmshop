@@ -919,3 +919,85 @@ input[type='checkbox'] {
     transition-duration: 0.01ms !important;
   }
 }
+
+/*
+  ── Visor de fotos (VisorFotos.vue) ─────────────────────────────────────────
+  Siempre oscuro, en claro y en oscuro: una foto se juzga mejor sobre negro, y
+  es la convención de cualquier galería del móvil. Es la misma tinta casi negra
+  de los drops, un poco más honda. Las barras llevan un degradado en vez de
+  fondo sólido para no recortar la foto cuando ocupa toda la pantalla.
+*/
+.mcm-visor {
+  --visor-tinta: oklch(0.12 0.006 65);
+  color: oklch(0.97 0.004 85);
+}
+
+.mcm-visor-fondo {
+  background-color: var(--visor-tinta);
+}
+
+.mcm-visor-barra {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--visor-tinta) 70%, transparent),
+    transparent
+  );
+}
+
+.mcm-visor-pie {
+  background: linear-gradient(
+    to top,
+    color-mix(in oklab, var(--visor-tinta) 75%, transparent),
+    transparent
+  );
+}
+
+/* En la capa de componentes para que `hidden sm:flex` pueda con su `display`. */
+@layer components {
+  .mcm-visor-boton {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    color: oklch(0.97 0.004 85 / 0.9);
+    background-color: oklch(1 0 0 / 0.08);
+    backdrop-filter: blur(8px);
+    transition:
+      background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+      opacity 200ms cubic-bezier(0.23, 1, 0.32, 1),
+      transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .mcm-visor-boton:hover {
+    background-color: oklch(1 0 0 / 0.16);
+    color: oklch(1 0 0);
+  }
+
+  .mcm-visor-boton:active {
+    transform: scale(0.94);
+  }
+
+  .mcm-visor-boton:focus-visible {
+    outline: 2px solid oklch(1 0 0);
+    outline-offset: 2px;
+  }
+
+  .mcm-visor-flecha {
+    width: 3rem;
+    height: 3rem;
+  }
+}
+
+/* Bucle permitido: dice "la foto buena sigue llegando" (§3.4). */
+.mcm-visor-cargando {
+  animation: mcm-visor-girar 700ms linear infinite;
+}
+
+@keyframes mcm-visor-girar {
+  to {
+    transform: rotate(360deg);
+  }
+}

@@ -15,6 +15,18 @@ export interface ImagenCatalogo {
   ancho: number
   alto: number
   /**
+   * Las versiones para el visor a pantalla completa (`VisorFotos`). `grande` es
+   * la de 1280 px, que se ve nítida en casi cualquier pantalla y pesa poco;
+   * `original` es el archivo tal cual se subió a Holded, y sólo se descarga
+   * cuando alguien amplía, que es cuando se nota la diferencia.
+   *
+   * Opcionales porque el catálogo cacheado de antes de añadirlas no las trae.
+   */
+  grande?: string
+  original?: string
+  /** Proporción ancho/alto de la original, para reservar su hueco antes de que llegue. */
+  proporcion?: number
+  /**
    * Descripción de la foto en Holded. Hoy está vacía en todo el catálogo, pero si
    * se rellena con el nombre del color ("Granate"), la tarjeta cambia sola de foto
    * al elegir ese color. Es la forma barata de tener foto por color sin duplicar
@@ -96,11 +108,17 @@ function mapearImagenes(
       // `medium` (600px) es el tamaño que se pinta en la tarjeta; `large` sólo
       // haría descargar 1280px para mostrarlos a 320.
       const principal = img.sizes?.medium ?? img.sizes?.large ?? img.sizes?.original
+      const original = img.sizes?.original ?? { url: img.url, width: 0, height: 0 }
+      const grande = img.sizes?.large ?? original
+      const ref = original.width && original.height ? original : grande
       return {
         url: principal?.url ?? img.url,
         miniatura: img.sizes?.small?.url ?? img.sizes?.thumbnail?.url ?? img.url,
         ancho: principal?.width ?? 0,
         alto: principal?.height ?? 0,
+        grande: grande.url,
+        original: original.url,
+        proporcion: ref.width && ref.height ? ref.width / ref.height : undefined,
         descripcion: img.description?.trim() || null,
       }
     })

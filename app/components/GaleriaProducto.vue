@@ -48,12 +48,55 @@ const actual = computed(() => props.imagenes[indice.value] ?? null)
 const hayVarias = computed(() => props.imagenes.length > 1)
 
 /**
- * Tocar la foto pasa a la siguiente, dando la vuelta al llegar al final. En el
- * móvil es el gesto que la gente prueba primero, y los puntos de abajo son
- * demasiado pequeños para el pulgar.
+ * Tocar la foto la abre en grande (`VisorFotos`), que es lo que la gente espera
+ * de una foto de producto. Para pasar de foto sin abrirla: deslizar a los lados
+ * sobre la tarjeta, o los puntos de abajo.
  */
-function siguiente() {
-  indiceManual.value = (indice.value + 1) % props.imagenes.length
+const raiz = ref<HTMLElement | null>(null)
+const visorAbierto = ref(false)
+const indiceVisor = ref(0)
+
+function abrirVisor() {
+  indiceVisor.value = indice.value
+  visorAbierto.value = true
+}
+
+// Lo que se ve en el visor se queda en la tarjeta: al cerrar, la foto vuelve a su sitio.
+watch(indiceVisor, (i) => {
+  if (visorAbierto.value) indiceManual.value = i
+})
+
+function pasar(delta: number) {
+  const n = props.imagenes.length
+  indiceManual.value = (indice.value + delta + n) % n
+}
+
+let inicioDesliz: { x: number; y: number } | null = null
+let huboDesliz = false
+
+function alBajar(e: PointerEvent) {
+  inicioDesliz = { x: e.clientX, y: e.clientY }
+  huboDesliz = false
+}
+
+function alSoltar(e: PointerEvent) {
+  if (!inicioDesliz) return
+  const dx = e.clientX - inicioDesliz.x
+  const dy = e.clientY - inicioDesliz.y
+  inicioDesliz = null
+  if (hayVarias.value && Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+    huboDesliz = true
+    pasar(dx < 0 ? 1 : -1)
+  }
+}
+
+function alPulsar() {
+  // Un deslizamiento también acaba en `click`: ése no abre el visor.
+  if (huboDesliz) {
+    huboDesliz = false
+    return
+  }
+  abrirVisor()
 }
 
 /**
@@ -71,7 +114,7 @@ const iconoVacio = computed(() => {
 </script>
 
 <template>
-  <div class="relative aspect-square overflow-hidden bg-background">
+  <div ref="raiz" class="relative aspect-square overflow-hidden bg-background">
     <template v-if="actual">
       <Transition
         mode="out-in"
@@ -91,14 +134,29 @@ const iconoVacio = computed(() => {
         />
       </Transition>
 
-      <!-- Toda la foto es el botón de "siguiente": no hay flechas que estorben. -->
+      <!-- Toda la foto es el botón de "ver en grande"; deslizar sobre ella pasa de foto. -->
       <button
-        v-if="hayVarias"
         type="button"
-        class="absolute inset-0 z-10 cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset focus-visible:outline-none"
-        :aria-label="`Ver la siguiente foto de ${alt} (${indice + 1} de ${imagenes.length})`"
-        @click="siguiente"
+        class="absolute inset-0 z-10 cursor-zoom-in touch-pan-y focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset focus-visible:outline-none"
+        :aria-label="
+          hayVarias
+            ? `Ver en grande las fotos de ${alt} (${indice + 1} de ${imagenes.length})`
+            : `Ver en grande la foto de ${alt}`
+        "
+        @pointerdown="alBajar"
+        @pointerup="alSoltar"
+        @click="alPulsar"
       />
+
+      <!-- Pista de que se amplía: siempre visible, en táctil no hay hover (§3.7). -->
+      <span
+        class="pointer-events-none absolute right-2 bottom-2 z-20 flex size-7 items-center justify-center rounded-full bg-black/35 text-white opacity-80 backdrop-blur-sm transition duration-150 group-hover:opacity-100"
+        aria-hidden="true"
+      >
+        <svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 3h6v6" /><path d="M9 21H3v-6" /><path d="m21 3-7 7" /><path d="m3 21 7-7" />
+        </svg>
+      </span>
 
       <!-- Miniaturas sólo si hay más de una foto -->
       <div
@@ -137,5 +195,14 @@ const iconoVacio = computed(() => {
       <component :is="iconoVacio" class="relative size-14 opacity-90" />
       <span class="relative text-xs text-muted-foreground">Foto en camino</span>
     </div>
+
+    <VisorFotos
+      v-if="imagenes.length"
+      v-model="visorAbierto"
+      v-model:indice="indiceVisor"
+      :imagenes="imagenes"
+      :titulo="alt"
+      :origen="raiz"
+    />
   </div>
 </template>
