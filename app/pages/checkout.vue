@@ -1,12 +1,21 @@
 <script setup lang="ts">
 import type { PagoTique, Tique } from '~/composables/useTiques'
 
-const { lineas, totalCentimos, unidades, vacio, vaciar, hayReserva, ocultarPrecios } = useCarrito()
+const { lineas, totalCentimos, unidades, vacio, vaciar, hayReserva, hayDrop, plazoReserva } = useCarrito()
 const { modo, delegacion, proponer } = useModo()
 const { evento } = useEvento()
 const { guardar: guardarTique } = useTiques()
 
 const { data: sesion } = await useFetch('/api/sesion')
+
+/**
+ * Con la sesión iniciada, el teléfono de la última vez (o el de su ficha de
+ * Holded). Se pide aparte y sin esperar: si tarda, el formulario ya está.
+ */
+const { data: perfil } = useLazyFetch('/api/perfil', { server: false, immediate: !!sesion.value?.autenticado })
+watch(perfil, (p) => {
+  if (p?.telefono && !formulario.telefono) formulario.telefono = p.telefono
+})
 
 const formulario = reactive({
   email: '',
@@ -38,6 +47,21 @@ const hoy = new Date().toISOString().slice(0, 10)
  * Dirección de la MCM Local elegida en la bienvenida, si la tenemos. Marcada
  * por defecto: quien pide para su MCM Local casi siempre quiere que llegue ahí.
  */
+/**
+ * Pedido personal que se hace llegar a través de una MCM Local: entonces no
+ * hace falta dirección, la lleva la delegación. Es la primera opción a propósito:
+ * es lo más habitual y lo más barato para todos.
+ */
+const viaMcmLocal = ref(false)
+const mcmLocalEntrega = ref('')
+const { data: listaMcmLocales, pending: cargandoMcmLocales } = useLazyFetch<{
+  delegaciones: Array<{ id: string; nombre: string }>
+}>('/api/delegaciones', { server: false, immediate: false, key: 'checkout-delegaciones' })
+watch(viaMcmLocal, (v) => {
+  if (v && !listaMcmLocales.value) refreshNuxtData('checkout-delegaciones')
+})
+const entregaPorMcmLocal = computed(() => modo.value === 'b2c' && !evento.value && viaMcmLocal.value)
+
 const hayDireccionMcmLocal = computed(
   () => modo.value === 'b2b' && !!delegacion.value?.direccion?.address,
 )
@@ -90,6 +114,10 @@ const pedidoHecho = ref(false)
 const importePedido = ref(0)
 /** Si el pedido llevaba reservas, guardado también antes de vaciar. */
 const pedidoConReserva = ref(false)
+/** Cuándo llega lo reservado, guardado antes de vaciar el carrito. */
+const plazoReservaPedido = ref('')
+/** La MCM Local por la que le llega, para la confirmación. */
+const mcmLocalPedido = ref('')
 
 /**
  * Cómo se paga:
@@ -99,9 +127,9 @@ const pedidoConReserva = ref(false)
  */
 type FormaDePago = 'transferencia' | 'bizum' | 'tarjeta' | 'efectivo' | 'datafono' | 'pendiente'
 function pagoPorDefecto(): FormaDePago {
-  if (ocultarPrecios.value) return 'pendiente'
   if (evento.value) return 'efectivo'
-  return modo.value === 'b2b' ? 'transferencia' : 'bizum'
+  // Particulares: tarjeta, que deja el pedido pagado y cerrado en el momento.
+  return modo.value === 'b2b' ? 'transferencia' : 'tarjeta'
 }
 const formaDePago = ref<FormaDePago>(pagoPorDefecto())
 const otrosMetodosAbierto = ref(false)
@@ -115,19 +143,14 @@ watch([modo, evento], () => {
  * más entre las otras sino un enlace pequeño debajo. Lo normal es pagar.
  * En el puesto no se ofrece: ahí se paga en el momento, que es lo que se traza.
  */
-const puedePagarLuego = computed(() => hayReserva.value && !evento.value)
+// Los Drops MCM no: se pagan al reservarlos.
+const puedePagarLuego = computed(() => hayReserva.value && !evento.value && !hayDrop.value)
 function pagarLuego() {
   formaDePago.value = 'pendiente'
 }
 function pagarAhora() {
   formaDePago.value = pagoPorDefecto()
 }
-// El carrito se carga del navegador al montar: cuando aparece una reserva, el pago
-// pasa solo a "sin pagar", y si desaparece vuelve a lo normal.
-watch(ocultarPrecios, (v) => {
-  if (v) formaDePago.value = 'pendiente'
-  else if (formaDePago.value === 'pendiente') pagarAhora()
-}, { immediate: true })
 watch(puedePagarLuego, (v) => {
   if (!v && formaDePago.value === 'pendiente') pagarAhora()
 })
@@ -135,8 +158,13 @@ watch(puedePagarLuego, (v) => {
 /** En el puesto el contacto de la reserva es un solo campo: si lleva @, es un correo. */
 const contactoReservaEsCorreo = computed(() => formulario.contactoReserva.includes('@'))
 
-/** En un puesto no hay envío: se entrega en mano. */
-const transporte = computed(() => (evento.value ? ('en-mano' as const) : formulario.transporte))
+/**
+ * En un puesto no hay envío: se entrega en mano. Y los pedidos personales, por
+ * ahora, sólo con Transporte Consolación: la mensajería queda para delegaciones.
+ */
+const transporte = computed(() =>
+  evento.value ? ('en-mano' as const) : modo.value === 'b2c' ? ('consolacion' as const) : formulario.transporte,
+)
 
 // Se genera una vez por carrito: si la petición se corta y se reintenta, Holded
 // no acaba con dos pedidos iguales.
@@ -167,8 +195,9 @@ function datosComunes() {
         (evento.value && !contactoReservaEsCorreo.value ? formulario.contactoReserva.trim() : '') ||
         undefined,
       cif: formulario.cif || undefined,
-      // En el puesto no se pide dirección; si quedó una de otra visita, no se manda.
-      ...(evento.value
+      // En el puesto no se pide dirección, ni yendo por la MCM Local; si quedó
+      // una de otra visita, no se manda.
+      ...(evento.value || entregaPorMcmLocal.value
         ? {}
         : {
             direccion: formulario.direccion || undefined,
@@ -179,11 +208,16 @@ function datosComunes() {
     },
     personaContacto: formulario.personaContacto || undefined,
     notas: formulario.notas || undefined,
+    mcmLocalEntrega: entregaPorMcmLocal.value ? mcmLocalEntrega.value || undefined : undefined,
   }
 }
 
 async function enviar() {
   if (enviando.value) return
+  if (entregaPorMcmLocal.value && !mcmLocalEntrega.value) {
+    error.value = 'Elige tu MCM Local para que te lo hagamos llegar.'
+    return
+  }
   enviando.value = true
   error.value = null
 
@@ -257,6 +291,10 @@ async function enviar() {
 
     importePedido.value = totalCentimos.value
     pedidoConReserva.value = hayReserva.value
+    plazoReservaPedido.value = plazoReserva.value
+    mcmLocalPedido.value = entregaPorMcmLocal.value
+      ? (listaMcmLocales.value?.delegaciones.find((d) => d.id === mcmLocalEntrega.value)?.nombre ?? '')
+      : ''
     pedidoHecho.value = true
     vaciar()
   } catch (e) {
@@ -304,9 +342,13 @@ useSeoMeta({ title: 'Finalizar pedido' })
       <p v-else class="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
         Gracias{{ formulario.nombre ? `, ${formulario.nombre.split(' ')[0]}` : '' }}. Te hemos
         mandado un correo con todo el detalle
-        <template v-if="formulario.transporte === 'mensajeria'">
+        <template v-if="transporte === 'mensajeria'">
           y te confirmamos el coste del envío antes de mandar nada.
         </template>
+      </p>
+
+      <p v-if="mcmLocalPedido" class="mx-auto mt-3 max-w-md text-sm text-muted-foreground">
+        Te lo haremos llegar a través de <span class="font-medium text-foreground">{{ mcmLocalPedido }}</span>.
       </p>
 
       <p
@@ -318,7 +360,7 @@ useSeoMeta({ title: 'Finalizar pedido' })
         >
           Reserva
         </span>
-        Te avisamos cuando llegue, en {{ PLAZO_RESERVA }}.
+        Envío estimado: {{ plazoReservaPedido }}. Te avisamos en cuanto esté.
       </p>
 
       <div class="mx-auto mt-6 max-w-sm text-left">
@@ -372,7 +414,7 @@ useSeoMeta({ title: 'Finalizar pedido' })
         <h1 class="text-xl font-semibold">Finalizar pedido</h1>
         <p class="mt-1 text-sm text-muted-foreground">
           {{ unidades }} {{ unidades === 1 ? 'unidad' : 'unidades' }}
-          <template v-if="!ocultarPrecios">· {{ formatearEuros(totalCentimos) }}</template>
+          · {{ formatearEuros(totalCentimos) }}
         </p>
       </div>
 
@@ -468,11 +510,70 @@ useSeoMeta({ title: 'Finalizar pedido' })
           </label>
 
           <template v-if="!evento">
+          <!--
+            Pedido personal: lo primero, que te llegue por tu MCM Local. Es lo
+            habitual y entonces no hace falta dirección: la lleva la delegación.
+          -->
+          <div v-if="modo === 'b2c'" class="sm:col-span-2">
+            <label
+              class="mcm-via-local group flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition"
+              :class="viaMcmLocal ? 'border-primary bg-primary/5' : 'border-border hover:border-muted-foreground/60'"
+            >
+              <input v-model="viaMcmLocal" type="checkbox" class="peer sr-only" />
+              <span
+                class="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md border-2 transition peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary"
+                :class="viaMcmLocal ? 'border-primary bg-primary text-primary-foreground' : 'border-muted-foreground/50 bg-card'"
+                aria-hidden="true"
+              >
+                <svg v-if="viaMcmLocal" viewBox="0 0 20 20" fill="none" class="size-3.5">
+                  <path d="M4 10.5 L8 14.5 L16 5.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="flex items-center gap-2 text-sm font-medium">
+                  Enviar a través de mi MCM Local
+                  <span class="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">Sin dirección</span>
+                </span>
+                <span class="mt-0.5 block text-xs text-muted-foreground">
+                  Lo recoges con tu grupo, sin dar tu dirección.
+                </span>
+              </span>
+            </label>
+
+            <div v-if="viaMcmLocal" class="mcm-animar-entrada mt-3 space-y-2.5">
+              <label class="block">
+                <span class="mb-1 block text-xs text-muted-foreground">Tu MCM Local</span>
+                <select
+                  v-model="mcmLocalEntrega"
+                  required
+                  class="w-full rounded-lg border border-border bg-background px-3 py-2.5 text-base outline-none focus:border-primary sm:text-sm"
+                >
+                  <option value="" disabled>
+                    {{ cargandoMcmLocales && !listaMcmLocales ? 'Cargando…' : 'Elige tu MCM Local' }}
+                  </option>
+                  <option v-for="d in listaMcmLocales?.delegaciones ?? []" :key="d.id" :value="d.id">
+                    {{ d.nombre }}
+                  </option>
+                </select>
+              </label>
+              <p class="flex gap-2.5 rounded-lg bg-background px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+                <svg viewBox="0 0 24 24" class="mt-px size-4 shrink-0 text-primary" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" /><path d="M12 11v5" /><path d="M12 8h.01" />
+                </svg>
+                <span>
+                  Lo haremos llegar a través de tu MCM Local. Las personas responsables de tu localidad
+                  tendrán más información cuando se envíe el pedido. Tú también recibirás la confirmación.
+                </span>
+              </p>
+            </div>
+          </div>
+
           <label v-if="hayDireccionMcmLocal" class="flex items-center gap-2 sm:col-span-2">
             <input v-model="usarDireccionMcmLocal" type="checkbox" />
             <span class="text-sm text-muted-foreground">A la dirección de mi MCM Local</span>
           </label>
 
+          <template v-if="!entregaPorMcmLocal">
           <label class="block sm:col-span-2">
             <span class="mb-1 block text-xs text-muted-foreground">Dirección de envío</span>
             <input
@@ -503,6 +604,7 @@ useSeoMeta({ title: 'Finalizar pedido' })
               class="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary disabled:opacity-60"
             />
           </label>
+          </template>
           </template>
         </div>
       </section>
@@ -549,23 +651,24 @@ useSeoMeta({ title: 'Finalizar pedido' })
             Reserva
           </span>
           <span>
-            Pagas ahora, te avisamos cuando llegue
-            <span class="text-muted-foreground">({{ PLAZO_RESERVA }}).</span>
+            Pagas ahora y te avisamos en cuanto esté. Envío estimado:
+            <span class="font-medium">{{ plazoReserva }}</span>.
           </span>
         </p>
 
         <div
           class="rounded-lg border p-3 transition"
           :class="
-            formulario.transporte === 'consolacion' ? 'border-primary bg-primary/5' : 'border-border'
+            transporte === 'consolacion' ? 'border-primary bg-primary/5' : 'border-border'
           "
         >
           <label class="flex cursor-pointer gap-3">
-            <input v-model="formulario.transporte" type="radio" value="consolacion" class="mt-1" />
+            <input v-if="modo === 'b2b'" v-model="formulario.transporte" type="radio" value="consolacion" class="mt-1" />
             <span>
               <span class="block text-sm font-medium">Transporte Consolación · gratis</span>
               <span class="block text-xs text-muted-foreground">
-                Te llegará cuando alguien de la Familia Consolación vaya para allá.
+                <template v-if="entregaPorMcmLocal">A tu MCM Local, cuando alguien de la Familia Consolación vaya para allá.</template>
+                <template v-else>Te llegará cuando alguien de la Familia Consolación vaya para allá.</template>
               </span>
             </span>
           </label>
@@ -574,7 +677,7 @@ useSeoMeta({ title: 'Finalizar pedido' })
             Fuera del <label> a propósito: un label sólo debe asociarse a un
             control, y aquí abajo hay otros dos (la fecha y su checkbox).
           -->
-          <div v-if="formulario.transporte === 'consolacion'" class="mt-3 pl-7">
+          <div v-if="transporte === 'consolacion'" class="mt-3" :class="modo === 'b2b' ? 'pl-7' : ''">
             <p class="mb-1 text-xs text-muted-foreground">¿Para qué fecha lo necesitas como muy tarde?</p>
             <div class="flex flex-wrap items-center gap-2">
               <input
@@ -596,7 +699,9 @@ useSeoMeta({ title: 'Finalizar pedido' })
           Nunca se muestra un precio de mensajería: no se sabe de antemano y no se
           inventa. Explicar por qué es lo que hace que se sienta honesto.
         -->
+        <!-- Mensajería: por ahora sólo para delegaciones. -->
         <label
+          v-if="modo === 'b2b'"
           class="flex cursor-pointer gap-3 rounded-lg border p-3 transition"
           :class="
             formulario.transporte === 'mensajeria' ? 'border-primary bg-primary/5' : 'border-border'
@@ -613,15 +718,7 @@ useSeoMeta({ title: 'Finalizar pedido' })
         </label>
       </section>
 
-      <section v-if="ocultarPrecios" class="space-y-1 rounded-xl border border-border bg-card p-4">
-        <h2 class="font-medium">Reserva</h2>
-        <p class="text-sm text-muted-foreground">
-          No hay que pagar nada ahora. Te apuntamos la reserva y te escribimos cuando esté lista
-          ({{ PLAZO_RESERVA }}).
-        </p>
-      </section>
-
-      <section v-else class="space-y-3 rounded-xl border border-border bg-card p-4">
+      <section class="space-y-3 rounded-xl border border-border bg-card p-4">
         <h2 class="font-medium">Pago</h2>
 
         <!-- Evento: se paga ahí mismo, delante del equipo -->
@@ -687,8 +784,30 @@ useSeoMeta({ title: 'Finalizar pedido' })
           </label>
         </div>
 
-        <!-- B2C: los tres métodos a la vista, tarjeta un poco destacada -->
+        <!-- B2C: los tres métodos a la vista, tarjeta primero y por defecto -->
         <div v-else-if="modo === 'b2c'" class="space-y-2.5">
+          <label
+            class="relative flex cursor-pointer items-center gap-3 rounded-lg border-2 p-3 transition"
+            :class="
+              formaDePago === 'tarjeta'
+                ? 'border-primary bg-primary/5'
+                : 'border-primary/30 hover:border-primary/60'
+            "
+          >
+            <span
+              class="absolute -top-2.5 right-3 rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground"
+            >
+              Al instante
+            </span>
+            <input v-model="formaDePago" type="radio" value="tarjeta" />
+            <IconoTarjeta class="size-9 shrink-0" />
+            <span>
+              <span class="block text-sm font-medium">Tarjeta, ahora mismo</span>
+              <span class="block text-xs text-muted-foreground">
+                Pago seguro con Redsys. El pedido se confirma en cuanto el banco lo autoriza.
+              </span>
+            </span>
+          </label>
           <label
             class="flex cursor-pointer items-center gap-3 rounded-lg border p-3 transition"
             :class="formaDePago === 'bizum' ? 'border-primary bg-primary/5' : 'border-border'"
@@ -717,28 +836,7 @@ useSeoMeta({ title: 'Finalizar pedido' })
             </span>
           </label>
 
-          <label
-            class="relative flex cursor-pointer items-center gap-3 rounded-lg border-2 p-3 transition"
-            :class="
-              formaDePago === 'tarjeta'
-                ? 'border-primary bg-primary/5'
-                : 'border-primary/30 hover:border-primary/60'
-            "
-          >
-            <span
-              class="absolute -top-2.5 right-3 rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground"
-            >
-              Al instante
-            </span>
-            <input v-model="formaDePago" type="radio" value="tarjeta" />
-            <IconoTarjeta class="size-9 shrink-0" />
-            <span>
-              <span class="block text-sm font-medium">Tarjeta, ahora mismo</span>
-              <span class="block text-xs text-muted-foreground">
-                Pago seguro con Redsys. El pedido se confirma en cuanto el banco lo autoriza.
-              </span>
-            </span>
-          </label>
+
         </div>
 
         <!-- B2B: transferencia por delante, el resto en "otros métodos" -->
@@ -871,7 +969,6 @@ useSeoMeta({ title: 'Finalizar pedido' })
         <template v-else-if="formaDePago === 'tarjeta'">
           Pagar {{ formatearEuros(totalCentimos) }} con tarjeta
         </template>
-        <template v-else-if="ocultarPrecios">Reservar</template>
         <template v-else-if="formaDePago === 'pendiente'">
           Reservar sin pagar · {{ formatearEuros(totalCentimos) }}
         </template>

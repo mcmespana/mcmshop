@@ -1,4 +1,4 @@
-import { errorDeValidacion, esquemaPedido } from '../pedidos.post'
+import { comprobarMcmLocalEntrega, errorDeValidacion, esquemaPedido, recordarTelefono } from '../pedidos.post'
 import { eventoActivo } from '../../../shared/utils/eventos'
 import { limitarPeticiones } from '../../utils/limite'
 import { comprobarReserva, prepararLineas } from '../../utils/pedido'
@@ -31,9 +31,10 @@ export default defineEventHandler(async (event) => {
 
   // El importe se calcula en el servidor releyendo el catálogo. Es lo único que
   // impide que alguien pague 1 céntimo por una sudadera editando la petición.
-  const { totalCentimos, hayReserva } = await prepararLineas(datos.lineas, datos.transporte, !datos.evento)
+  const { totalCentimos, hayReserva, hayDrop } = await prepararLineas(datos.lineas, datos.transporte, !datos.evento)
   // Antes de mandar al banco: después, el cobro ya estaría hecho.
-  comprobarReserva(hayReserva, datos, 'tarjeta')
+  comprobarReserva(hayReserva, datos, 'tarjeta', hayDrop)
+  await comprobarMcmLocalEntrega(datos.mcmLocalEntrega)
 
   if (totalCentimos <= 0) {
     throw createError({
@@ -43,6 +44,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const sesion = await leerSesion(event)
+  await recordarTelefono(sesion, datos.cliente.telefono)
   const config = useRuntimeConfig()
 
   const numeroPedido = numeroPedidoRedsys(Date.now(), crypto.randomUUID().slice(0, 4))

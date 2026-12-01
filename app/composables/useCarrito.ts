@@ -20,8 +20,10 @@ export interface LineaCarrito {
    * momento. Opcional porque los carritos guardados antes no lo traen.
    */
   reserva?: boolean
-  /** Drop MCM pedido online: no se enseña su precio. */
-  sinPrecio?: boolean
+  /** Cuándo llega, si es reserva: la fecha de su drop o el plazo genérico. */
+  plazo?: string
+  /** Es de un Drop MCM. Opcional por los carritos guardados antes. */
+  drop?: boolean
 }
 
 const CLAVE_ALMACEN = 'mcm_carrito_v1'
@@ -81,7 +83,8 @@ export function useCarrito() {
         imagen: producto.imagenes[0]?.miniatura ?? null,
         stock: variante?.stock ?? producto.stock,
         reserva: esReserva(producto, variante?.stock ?? producto.stock, !evento.value),
-        sinPrecio: sinPrecio(producto, !!evento.value),
+        plazo: plazoDe(producto),
+        drop: esDrop(producto),
       })
     }
     abierto.value = true
@@ -111,8 +114,10 @@ export function useCarrito() {
   )
   const vacio = computed(() => lineas.value.length === 0)
   const hayReserva = computed(() => lineas.value.some((l) => l.reserva))
-  /** Con algún Drop en el carrito no hay total ni pago por delante (sólo online). */
-  const ocultarPrecios = computed(() => !evento.value && lineas.value.some((l) => l.sinPrecio))
+  /** Lleva algún Drop MCM: los drops se pagan siempre por delante, nunca «más adelante». */
+  const hayDrop = computed(() => lineas.value.some((l) => l.drop))
+  /** Cuándo llega lo reservado del carrito, en una sola frase. */
+  const plazoReserva = computed(() => plazoComun(lineas.value.filter((l) => l.reserva).map((l) => l.plazo)))
 
   return {
     lineas,
@@ -125,6 +130,7 @@ export function useCarrito() {
     totalCentimos,
     vacio,
     hayReserva,
-    ocultarPrecios,
+    hayDrop,
+    plazoReserva,
   }
 }

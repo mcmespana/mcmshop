@@ -70,7 +70,7 @@ export default defineEventHandler(async (event) => {
     return { recibido: true, autorizada: true, discrepancia: true }
   }
 
-  const { id, totalCentimos, lineasCorreo, numero } = await crearPedidoCompleto(
+  const { id, totalCentimos, lineasCorreo, numero, entregaMcmLocal } = await crearPedidoCompleto(
     { ...guardado.solicitud, referenciaPago: respuesta.codigoAutorizacion ?? undefined },
     'tarjeta',
   )
@@ -91,6 +91,7 @@ export default defineEventHandler(async (event) => {
     // Se mira la existencia y no si sigue activo: un pago de las 23:59 del último
     // día puede notificarse ya pasada la medianoche.
     evento: EVENTOS.find((e) => e.id === guardado.solicitud.evento)?.nombre,
+    entregaMcmLocal: entregaMcmLocal ?? undefined,
   }
   event.waitUntil(
     Promise.allSettled([

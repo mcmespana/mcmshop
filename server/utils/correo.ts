@@ -14,7 +14,7 @@ import {
   HORAS_RESPUESTA_TRANSFERENCIA,
   IBAN_TRANSFERENCIA,
 } from '../../shared/utils/pago'
-import { PLAZO_RESERVA } from '../../shared/utils/categorias'
+import { plazoComun } from '../../shared/utils/categorias'
 import { formatearEuros } from './dinero'
 import type { FormaDePago, Transporte } from './pedido'
 
@@ -25,8 +25,8 @@ export interface LineaCorreo {
   precioCentimos: number
   /** Se encarga aparte porque no había stock. */
   reserva?: boolean
-  /** Drop online: el correo al cliente no lleva importes. */
-  sinPrecio?: boolean
+  /** Cuándo llega, si es reserva: la fecha de su drop o el plazo genérico. */
+  plazo?: string
 }
 
 export interface DatosCorreo {
@@ -45,6 +45,20 @@ export interface DatosCorreo {
   notas?: string
   /** Nombre del evento si se vendió en un puesto presencial. */
   evento?: string
+  /** Nombre de la MCM Local por la que se le hace llegar, si lo ha elegido. */
+  entregaMcmLocal?: string
+}
+
+/** Envío estimado de lo reservado («Final diciembre 2026»). */
+function plazoDeReserva(datos: DatosCorreo): string {
+  return plazoComun(datos.lineas.filter((l) => l.reserva).map((l) => l.plazo))
+}
+
+function textoTransporte(datos: DatosCorreo): string {
+  if (datos.entregaMcmLocal) {
+    return `Lo haremos llegar a través de tu MCM Local (${escapar(datos.entregaMcmLocal)}). Las personas responsables de tu localidad tendrán más información cuando se envíe el pedido, y tú también recibirás la confirmación.`
+  }
+  return TRANSPORTE[datos.transporte]
 }
 
 async function enviar(opciones: {
@@ -267,7 +281,7 @@ function bloqueReserva(datos: DatosCorreo): string {
   return `
     <h2 style="margin:24px 0 6px;font-size:15px;font-weight:600;">Tu reserva</h2>
     <p style="margin:0;line-height:1.5;">
-      Te avisamos cuando llegue, en ${PLAZO_RESERVA}.
+      Envío estimado: ${escapar(plazoDeReserva(datos))}. Te avisamos en cuanto esté.
     </p>`
 }
 
@@ -287,9 +301,9 @@ export function confirmacionCliente(datos: DatosCorreo): Promise<boolean> {
         Hola${datos.cliente.nombre ? ` ${escapar(datos.cliente.nombre.split(' ')[0]!)}` : ''},
         te hemos apuntado esto:
       </p>
-      ${tablaLineas(datos.lineas, datos.totalCentimos, datos.evento !== undefined || !datos.lineas.some((l) => l.sinPrecio))}
+      ${tablaLineas(datos.lineas, datos.totalCentimos)}
       <h2 style="margin:24px 0 6px;font-size:15px;font-weight:600;">Cómo te llega</h2>
-      <p style="margin:0;line-height:1.5;">${TRANSPORTE[datos.transporte]}</p>
+      <p style="margin:0;line-height:1.5;">${textoTransporte(datos)}</p>
       ${bloqueReserva(datos)}
       ${bloquePago(datos)}
       <p style="margin:24px 0 0;line-height:1.5;color:#6b6a66;">
@@ -323,9 +337,9 @@ export function avisoEquipo(datos: DatosCorreo & { idPedido: string }): Promise<
       <p style="margin:16px 0 0;line-height:1.5;">
         <strong>Pago:</strong> ${PAGO_EQUIPO[datos.formaDePago]}
       </p>
-      ${datos.lineas.some((l) => l.reserva) ? `<p style="margin:8px 0 0;line-height:1.5;"><strong>Reserva:</strong> hay líneas sin stock que se encargan aparte. Avisarle cuando lleguen (${PLAZO_RESERVA}).</p>` : ''}
+      ${datos.lineas.some((l) => l.reserva) ? `<p style="margin:8px 0 0;line-height:1.5;"><strong>Reserva:</strong> hay líneas sin stock que se encargan aparte. Avisarle cuando lleguen (envío estimado: ${escapar(plazoDeReserva(datos))}).</p>` : ''}
       <p style="margin:8px 0 0;line-height:1.5;">
-        <strong>Transporte:</strong> ${datos.transporte === 'consolacion' ? 'Consolación (gratis)' : 'Mensajería urgente — hay que presupuestar y añadir la línea'}
+        <strong>Transporte:</strong> ${datos.entregaMcmLocal ? `A través de la MCM Local ${escapar(datos.entregaMcmLocal)} (Consolación, gratis)` : datos.transporte === 'consolacion' ? 'Consolación (gratis)' : 'Mensajería urgente — hay que presupuestar y añadir la línea'}
       </p>
       ${datos.notas ? `<p style="margin:8px 0 0;line-height:1.5;"><strong>Nota:</strong> ${escapar(datos.notas)}</p>` : ''}
       <p style="margin:16px 0 0;color:#6b6a66;font-size:13px;">
