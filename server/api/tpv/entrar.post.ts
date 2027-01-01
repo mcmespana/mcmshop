@@ -14,8 +14,9 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const { clave } = z.object({ clave: z.string().max(100) }).parse(await readBody(event))
-  if (!claveTpvCorrecta(clave)) {
+  // Sin clave, o con algo que no es un texto, es lo mismo que una clave equivocada.
+  const validacion = z.object({ clave: z.string().max(100) }).safeParse(await readBody(event))
+  if (!validacion.success || !claveTpvCorrecta(validacion.data.clave)) {
     throw createError({ statusCode: 401, statusMessage: 'Esa no es la clave del TPV.' })
   }
 
