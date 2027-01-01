@@ -7,7 +7,11 @@ const consulta = z.object({
 })
 
 export default defineEventHandler(async (event) => {
-  const { modo } = consulta.parse(getQuery(event))
+  const validacion = consulta.safeParse(getQuery(event))
+  if (!validacion.success) {
+    throw createError({ statusCode: 400, statusMessage: 'El modo del catálogo es b2b o b2c.' })
+  }
+  const { modo } = validacion.data
 
   const catalogo = await obtenerCatalogo()
 
